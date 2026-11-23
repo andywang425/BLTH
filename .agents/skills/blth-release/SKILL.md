@@ -281,7 +281,7 @@ gh run watch <runID> --exit-status
 
 - tag 指向其他提交时展示期望和实际 SHA；正文、名称、附件大小或 SHA-256 不符时展示差异，交维护者决定。
 - 网络或上传中断后，使用 `gh run rerun <runID> --failed` 重跑原提交的任务并重新 watch。若已成功的发布随后缺少附件，重跑该 run。工作流会检查现有内容、只补缺少的文件，核验通过后完成发布。
-- 完整成功的 run 应包含 `Verify release tag, notes and assets` 步骤的成功记录。续跑时同时读取远端 tag（注解 tag 取 peeled SHA）、PR 和 Release 正文及附件。用原 run 构建结果核对附件（成功日志中的文件大小与 SHA-256）；缺项时按上条处理。已完成版本可直接进入回同步核对。
+- 完整成功的 run 应包含 `Verify release tag, notes and assets` 步骤的成功记录。续跑时同时读取远端 tag（annotated tag 取 peeled SHA）、PR 和 Release 正文及附件。用原 run 构建结果核对附件（成功日志中的文件大小与 SHA-256）；缺项时按上条处理。已完成版本可直接进入回同步核对。
 
 ### 10. 将 master 同步回 dev
 
