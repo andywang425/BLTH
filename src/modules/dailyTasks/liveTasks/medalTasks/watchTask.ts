@@ -3,6 +3,7 @@ import BAPI from '@/library/bili-api'
 import { useBiliStore, useModuleStore, usePlayerStore } from '@/stores'
 import Logger from '@/library/logger'
 import CryptoJS from 'crypto-js'
+import Cookie from '@/library/cookie'
 import { sleep } from '@/library/utils'
 import type { ModuleStatusTypes, RunAtMoment } from '@/types'
 import MedalModule from '@/modules/dailyTasks/liveTasks/medalTasks/MedalModule'
@@ -53,13 +54,13 @@ class RoomHeart {
     return [this.parentID, this.areaID, this.seq, this.roomID]
   }
 
-  /** Cookie LIVE_BUVID */
-  private buvid?: string = useBiliStore().cookies!.LIVE_BUVID
+  /** 心跳使用的 buvid，优先使用 LIVE_BUVID */
+  private buvid?: string
 
   private uuid = crypto.randomUUID()
 
   /** 计算签名和发送请求时均需要 JSON.stringify */
-  private device: string[] = [this.buvid as string, this.uuid]
+  private device: string[] = []
   /** 浏览器 user agent */
   private ua = navigator.userAgent
 
@@ -75,15 +76,41 @@ class RoomHeart {
   private static readonly HEARTBEAT_DRIFT_WARN_MS = 5000
 
   /**
+   * 获取心跳使用的 buvid
+   *
+   * LIVE_BUVID 在某些情况下可能不存在（例如用户从未观看过直播），此时使用 buvid3 代替
+   */
+  private async getBuvid(): Promise<string | undefined> {
+    const cookies = useBiliStore().cookies
+    // 本模块运行时机较晚，LIVE_BUVID 可能此时才被 B站 设置
+    const liveBuvid = cookies?.LIVE_BUVID ?? (await Cookie.get('LIVE_BUVID'))
+
+    if (liveBuvid) {
+      return liveBuvid
+    }
+
+    if (cookies?.buvid3) {
+      this.logger.warn('缺少 LIVE_BUVID，将使用 buvid3 作为心跳的 buvid')
+      return cookies.buvid3
+    }
+
+    return undefined
+  }
+
+  /**
    * 开始心跳
    *
    * @returns 是否成功观看过任意时长
    */
   public async start(): Promise<boolean> {
+    this.buvid = await this.getBuvid()
+
     if (!this.buvid) {
       this.logger.error(`缺少buvid，无法为直播间 ${this.roomID} 执行观看直播任务，请尝试刷新页面`)
       return false
     }
+
+    this.device = [this.buvid, this.uuid]
     await this.E()
     return this.watchedSeconds > 0
   }
