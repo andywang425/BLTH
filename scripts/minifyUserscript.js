@@ -1,5 +1,5 @@
 /**
- * @description 压缩编译后的用户脚本
+ * @file 压缩编译后的用户脚本
  */
 import { readFile, writeFile } from 'node:fs/promises'
 import { minify } from 'terser'
@@ -23,7 +23,7 @@ async function minifyUserscript(inputPath, outputPath) {
 
   await writeFile(outputPath, result, 'utf-8')
 
-  console.log(`压缩完成: ${inputPath} -> ${outputPath}`)
+  console.log(`Compression complete: ${inputPath} -> ${outputPath}`)
 }
 
 minifyUserscript(

@@ -1,5 +1,6 @@
 import { delayToNextMoment, isNowAfter, isNowBefore, isTimestampToday, tsm } from '@/library/luxon'
 import BAPI from '@/library/bili-api'
+import Cookie from '@/library/cookie'
 import { useBiliStore, useModuleStore, usePlayerStore } from '@/stores'
 import Logger from '@/library/logger'
 import CryptoJS from 'crypto-js'
@@ -53,13 +54,8 @@ class RoomHeart {
     return [this.parentID, this.areaID, this.seq, this.roomID]
   }
 
-  /** Cookie LIVE_BUVID */
-  private buvid?: string = useBiliStore().cookies!.LIVE_BUVID
-
-  private uuid = crypto.randomUUID()
-
   /** 计算签名和发送请求时均需要 JSON.stringify */
-  private device: string[] = [this.buvid as string, this.uuid]
+  private device!: [string, string]
   /** 浏览器 user agent */
   private ua = navigator.userAgent
 
@@ -80,10 +76,9 @@ class RoomHeart {
    * @returns 是否成功观看过任意时长
    */
   public async start(): Promise<boolean> {
-    if (!this.buvid) {
-      this.logger.error(`缺少buvid，无法为直播间 ${this.roomID} 执行观看直播任务，请尝试刷新页面`)
-      return false
-    }
+    // 与 B 站直播间前端保持一致，LIVE_BUVID 缺失或为空时使用字符串 "null"
+    const buvid = (await Cookie.get('LIVE_BUVID')) || 'null'
+    this.device = [buvid, crypto.randomUUID()]
     await this.E()
     return this.watchedSeconds > 0
   }
