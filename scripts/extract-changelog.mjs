@@ -25,11 +25,13 @@ export function extractChangelog(version, markdown) {
   // 分离标题与正文
   const [heading, ...body] = section.split('\n')
   if (!/^ - \d{4}-(?:[1-9]|1[0-2])-(?:[1-9]|[12]\d|3[01])$/.test(heading.slice(prefix.length))) {
-    // 标题去掉前面的 "## [版本号]" 后必须为 " - YYYY-MM-DD"（月份和日期可以只有一位）的格式
+    // 版本号后必须为 " - YYYY-M-D"，月份和日期不得补零
     throw new Error(`Invalid release heading: ${heading}`)
   }
-  // 确保正文不为空
-  if (!body.join('\n').trim()) throw new Error(`Empty changelog for ${version}`)
+  // 只有分类标题的章节也视为空。
+  if (!body.some((line) => line.trim() && !/^#{3,6}(?:\s|$)/.test(line.trim()))) {
+    throw new Error(`Empty changelog for ${version}`)
+  }
   return section
 }
 

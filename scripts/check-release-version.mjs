@@ -3,8 +3,12 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { extractChangelog } from './extract-changelog.mjs'
+
+// 所有文件均从指定提交读取，避免工作区或暂存区的改动干扰校验。
+function readAt(ref, path) {
+  return execFileSync('git', ['show', `${ref}:${path}`], { encoding: 'utf8' })
+}
 
 /**
  * 读取指定提交中 package.json 的版本号
@@ -13,7 +17,7 @@ import { extractChangelog } from './extract-changelog.mjs'
  * @returns {string} 版本号
  */
 function versionAt(ref) {
-  return JSON.parse(execFileSync('git', ['show', `${ref}:package.json`])).version
+  return JSON.parse(readAt(ref, 'package.json')).version
 }
 
 /**
@@ -29,15 +33,16 @@ function parts(version) {
   return version.split('.').map(BigInt)
 }
 
-// 从命令行参数中取出基准提交和目标提交的 ref
-const [baseSha, headSha = 'HEAD'] = process.argv.slice(2)
+// 本地默认校验源提交。CI 显式传入第三个参数，校验 GitHub 的临时合并结果。
+const [baseSha, headSha = 'HEAD', targetSha = headSha] = process.argv.slice(2)
+if (!baseSha) throw new Error('Usage: check-release-version.mjs <base> [head] [target]')
 const base = versionAt(baseSha)
 const baseParts = parts(base)
 const [major, minor, patch] = baseParts
 // 计算预期的版本号
 let expected = patch + 1n >= 10n ? `${major}.${minor + 1n}.0` : `${major}.${minor}.${patch + 1n}`
 
-// Limit intent to the PR source history. The checkout itself may be a synthetic merge (GitHub Actions 可能检出一个临时合并提交).
+// 只在 PR 源分支新增的提交中查找显式指定版本的 trailer。
 const history = execFileSync(
   'git',
   [
@@ -78,15 +83,14 @@ for (let i = 0; i + 1 < history.length; i += 2) {
 }
 
 // 核对 3 个版本字段
-const pkg = JSON.parse(readFileSync('package.json'))
-const lock = JSON.parse(readFileSync('package-lock.json'))
+const lock = JSON.parse(readAt(targetSha, 'package-lock.json'))
 for (const [field, actual] of [
-  ['package.json version', pkg.version],
+  ['package.json version', versionAt(targetSha)],
   ['package-lock.json version', lock.version],
   ['package-lock.json root package version', lock.packages?.['']?.version],
 ]) {
   if (actual !== expected) throw new Error(`${field}: expected ${expected}, got ${actual}`)
 }
 // 检查更新日志中是否存在一个目标版本的章节
-extractChangelog(expected, readFileSync('CHANGELOG.md', 'utf8'))
+extractChangelog(expected, readAt(targetSha, 'CHANGELOG.md'))
 console.log(`Release version ${base} -> ${expected}`)

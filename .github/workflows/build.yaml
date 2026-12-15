@@ -43,16 +43,7 @@ jobs:
       - name: Verify release notes against PR body
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(node -p "require('./package.json').version")
-          node scripts/extract-changelog.mjs "$version" "$RUNNER_TEMP/release.md"
-          gh pr view "$PR_NUMBER" --json body > "$RUNNER_TEMP/pr.json"
-          node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs'
-          const pr = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/pr.json'))
-          const expected = readFileSync(process.env.RUNNER_TEMP + '/release.md', 'utf8')
-          if (pr.body?.replaceAll('\r\n', '\n') !== expected) throw new Error('Merged PR body differs from changelog')
-          NODE
+        run: node scripts/check-release-notes.mjs "$PR_NUMBER" "$RUNNER_TEMP/release.md"
 
       - name: Inspect tag, release and assets
         env:
@@ -84,17 +75,8 @@ jobs:
       - name: Resume incomplete release
         if: steps.check.outputs.state == 'repair' || steps.check.outputs.state == 'draft'
         env:
-          TAG: ${{ steps.check.outputs.tag }}
-          MISSING: ${{ steps.check.outputs.missing }}
           GH_TOKEN: ${{ github.token }}
-          STATE: ${{ steps.check.outputs.state }}
-        run: |
-          for file in $MISSING; do
-            gh release upload "$TAG" "$file"
-          done
-          if [[ "$STATE" == draft ]]; then
-            gh release edit "$TAG" --draft=false
-          fi
+        run: node scripts/check-release.mjs resume "$MERGE_SHA" "$RUNNER_TEMP/release.md"
 
       - name: Verify release tag, notes and assets
         env:

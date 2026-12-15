@@ -11,9 +11,9 @@ description: Automates the BLTH release flow. Invoke when the user wants to prep
 
 按项目约定完成以下事项：
 
-1. 按默认进位或用户指定的版本更新 `package.json` 和 `package-lock.json`
-2. 结合 commit 历史检查变更日志 `CHANGELOG.md` 是否漏项
-3. 将 `CHANGELOG.md` 中 `Unreleased` 的内容整理成新版本条目
+1. 按默认进位或用户指定的版本确定目标版本号
+2. 结合提交历史检查 `CHANGELOG.md` 是否漏项，确认 `Unreleased` 有实际内容
+3. 更新 `package.json` 和 `package-lock.json`，将 `Unreleased` 的内容整理成新版本条目
 4. 提交并推送改动
 5. 创建并合并目标为 `master` 的 PR
 6. 等待 GitHub Actions `Release` 工作流完成
@@ -21,12 +21,8 @@ description: Automates the BLTH release flow. Invoke when the user wants to prep
 
 ## 仓库约定
 
-- 默认开发分支是 `dev`
-- 发布分支是 `master`
-- `.github/workflows/build.yaml` 中的 `Release` 工作流只会在满足以下条件时触发：
-  - PR 目标分支是 `master`
-  - PR 已被合并
-  - PR 的源仓库是当前仓库，源分支是 `dev`
+- 日常开发使用 `dev`，发布分支和 GitHub 默认分支为 `master`
+- 目标为 `master` 的 PR 关闭时会触发 `.github/workflows/build.yaml` 中的 `Release` 工作流。仅当 PR 已合并且来自本仓库的 `dev` 分支时，才执行 `release` 任务
 - `CHANGELOG.md` 的版本标题格式必须保持为：
 
 ```md
@@ -92,23 +88,15 @@ gh release list --limit 10 --json tagName,isDraft
 
 只匹配本仓库 dev 到 master 的 PR。以本次请求的版本（续跑时）、package 版本、changelog 条目和准备提交识别同一次发布。必要时按版本检索历史 PR，并用 `gh release view v<version>` 查询确切记录。
 
-1. 本地与远端分叉时展示双向提交并停止。仅落后时 fast-forward；仅领先时逐个核对提交。已准备且尚未推送的版本提交进入步骤 5，推送前核对提交范围；其他本地独有提交交维护者决定。
+1. 本地与远端分叉时展示双向提交并停止。仅落后时快进到 `origin/dev`，仅领先时逐个核对提交。已准备且尚未推送的版本提交进入步骤 5。若本地恰好指向尚未回同步的发布合并提交，进入步骤 9 核验发布。其他本地独有提交交维护者决定。
 2. 已有匹配的合并 PR 时记录其源 SHA、merge commit SHA，进入步骤 9。若发布已核验且 `git merge-base --is-ancestor <mergeCommit> origin/dev` 成功，报告该版本已完成。开始新的发布时，上一版已完成且有新的待发布改动才进入准备流程。
 3. 续跑时先核对本次指定的版本与已准备的版本或打开的发布 PR；不一致时报告双方版本，等待维护者决定。已有打开的发布 PR 时复用其编号和版本，从步骤 7 核对正文、审阅和等待检查。已有准备提交（包括旧格式的准备提交）时核对 package、锁文件、changelog 与准备提交中的版本选择（默认进位或显式 trailer），再从步骤 5 继续。仅缺 PR 时创建一次。
-4. 若工作区中已有未提交的升版改动，先比对 HEAD、锁文件和 changelog，确认属于本次准备后用已有目标版本补齐剩余步骤。发现矛盾（例如同一版本另一份发布记录、已关闭未合并的 PR）时列出详情。
-5. 只有确认正在开始新版本且没有本次准备记录时才执行步骤 2。对空的 Unreleased 先按步骤 3、4 处理，再修改版本文件。
+4. 若工作区中已有未提交的升版改动，先比对 HEAD、锁文件和更新日志，确认属于本次准备后用已有目标版本补齐剩余步骤。发现矛盾（例如同一版本另一份发布记录、已关闭未合并的 PR）时暂停并列出详情。
+5. 只有确认正在开始新版本且没有本次准备记录时才执行步骤 2。续跑时若尚未生成新版本条目，也须先按步骤 3 确认日志内容。
 
 ### 2. 计算新版本号
 
-读取 `git show origin/master:package.json` 中的版本，按“版本号规则”确定目标版本。
-
-使用 `npm version` 一次性更新 `package.json` 和 `package-lock.json`，避免漏改 `package-lock.json` 中的多处 `version` 字段：
-
-```bash
-npm version <newVersion> --no-git-tag-version
-```
-
-`--no-git-tag-version` 用于阻止 npm 自动 commit / tag，发版流程后续会自己处理提交。
+读取 `git show origin/master:package.json` 中的版本，按“版本号规则”确定目标版本。此时只计算版本号，等步骤 3 确认日志后再修改版本文件。
 
 ### 3. 用 commit 历史补查漏写项
 
@@ -122,8 +110,8 @@ npm version <newVersion> --no-git-tag-version
 
 定位上一版本与比对范围：
 
-1. 先用 `gh release list --limit 1 --json tagName` 拿到最近一次 release 的 tag；若 `gh` 取不到，再从 `CHANGELOG.md` 解析最近一个已发布版本号作为兜底
-2. `git fetch --tags` 确保本地 tag 是新的
+1. 用 `gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName` 获取最近一次正式发布的 tag。若取不到，从 `origin/master:CHANGELOG.md` 解析最近一个已发布版本号并加上 `v` 前缀。
+2. 用 `git fetch origin --tags` 更新本地 tag。若无法确认上个正式版本或对应 tag 不存在，暂停并报告原因。
 3. 用 `git log --oneline <previousTag>..HEAD` 查找上次发布后值得写入更新日志的变更。这个范围也可能包含上次打 tag 后已经合入 `master` 的提交。归纳本次发布 PR 引入的改动时，以步骤 8 的文件差异为准。
 
 处理原则：
@@ -131,19 +119,23 @@ npm version <newVersion> --no-git-tag-version
 - 此步骤默认只做比对和整理候选项，不要直接修改 `CHANGELOG.md`
 - 如果判断 `Unreleased` 存在漏项，必须先把候选项列给用户，明确征得同意后再补写
 - 补写位置是 `## [Unreleased]` 段落本身，不要凭空新建版本块（移动到新版本块是下一步的事）
-- 如果用户未同意，直接保留现状并继续发版
+- 若用户明确不补写且已有有效条目，保留原文继续。若 `Unreleased` 为空或只有分类标题，须先取得用户同意并补入实际条目，或采用用户提供的正文。若仍为空，暂停发版，说明空章节无法通过校验
 - 只把值得进入 changelog 的内容补进去；不要逐条照抄 commit message
 - 保持现有分类风格，如 `新增`、`修复`、`调整`、`删除`
 
-### 4. 更新 CHANGELOG
+### 4. 更新版本文件和 CHANGELOG
 
-把上一步整理好的 `Unreleased` 内容固化成新版本条目。规则：
+确认 `Unreleased` 有实际条目后，执行以下命令同步更新 `package.json` 和 `package-lock.json`。续跑时若已生成目标版本章节，直接核对该章节的正文，允许顶部 `Unreleased` 为空。三个版本字段已是目标值时跳过此命令。
 
-1. 找到 `## [Unreleased]`
-2. 如果 `Unreleased` 下为空，停下来告知用户并询问是否继续发版
-3. 保留顶部的 `## [Unreleased]` 标题，供后续开发继续累计未发布变更
-4. 将 `Unreleased` 下方现有内容（含步骤 3 已补写进去的条目）原样移动到一个新的版本条目，紧跟在 `## [Unreleased]` 下方
-5. 新版本标题格式为：
+```bash
+npm version <newVersion> --no-git-tag-version
+```
+
+`--no-git-tag-version` 阻止 npm 自动提交和打 tag。随后按以下规则整理 `CHANGELOG.md`，已有对应版本条目时只核对，不重复创建。
+
+1. 保留顶部的 `## [Unreleased]` 标题，供后续开发继续累计未发布变更
+2. 将 `Unreleased` 下方现有内容（含步骤 3 已补写进去的条目）原样移动到一个新的版本条目，紧跟在 `## [Unreleased]` 下方
+3. 新版本标题格式为：
 
    ```md
    ## [<newVersion>] - <YYYY-M-D>
@@ -161,8 +153,8 @@ npm version <newVersion> --no-git-tag-version
    - 某个新功能
    ```
 
-6. 日期使用当前本地日期，月份和日期不要补零
-7. 保留文件其他历史条目不变
+4. 日期使用当前本地日期，月份和日期不要补零
+5. 保留文件其他历史条目不变
 
 ### 5. 本地校验
 
@@ -177,7 +169,7 @@ npm run docs:check
 npm run build
 ```
 
-即使只改了文档和版本号，也执行完整校验。任一步失败时，先定位原因，修复后重新校验。若为仓库已有问题，向维护者说明失败的命令和原因，由维护者决定是否继续发版。
+即使只改了文档和版本号，也执行完整校验。本次准备引入的问题修复后重新校验。若为仓库已有问题，暂停并报告失败命令和原因，待维护者决定修复方案。校验通过后才继续。
 
 ### 6. 提交并推送
 
@@ -194,14 +186,14 @@ chore: 准备发布 <newVersion>
 - 默认进位时执行 `git commit -m "chore: 准备发布 <newVersion>"`。
 - 用户明确指定版本时执行 `git commit -m "chore: 准备发布 <newVersion>" --trailer "Release-Version-Override: <newVersion>"`，将唯一的 trailer 写入设置该版本的提交。
 
-复用已有准备提交时直接执行下面的校验。校验通过后推送：
+如有必要的构建修复或发版说明补充，也须在校验前提交。复用已有准备提交时跳过提交操作。确认工作区干净、本地待推送提交均属于本次发版，再依次校验和推送，校验失败时停止。
 
 ```bash
 node scripts/check-release-version.mjs origin/master HEAD
 git push origin dev
 ```
 
-如果还有本次为修复构建或补充发版说明而做的必要改动，也一并纳入提交，但要确认都是本次发版相关内容。
+版本校验脚本的参数依次为基准提交、源提交（默认 `HEAD`）和待检查的提交（默认与源提交相同）。脚本从基准到源提交的新增历史读取 trailer，从待检查的提交读取两个版本文件和更新日志。CI 显式传入临时合并提交作为第三个参数。
 
 ### 7. 创建发布 PR
 
@@ -221,7 +213,7 @@ node scripts/extract-changelog.mjs <newVersion> <tempBodyFile>
 gh pr create --base master --head dev --title "<newVersion>" --body-file <tempBodyFile>
 ```
 
-已有 PR 时跳过创建。用 `gh pr view <prNumber> --json body` 解析正文，统一 CRLF 为 LF 后与文件逐字核对；若有差异，列出差异交维护者决定。合并前对最终审阅的源提交再做一次核对。
+已有 PR 时跳过创建。在与 PR 源提交一致的干净工作区执行 `node scripts/check-release-notes.mjs <prNumber>`。脚本读取最新 PR 正文，将 CRLF 转为 LF 后与提取结果逐字比较。若有差异，用 `gh pr view <prNumber> --json body` 读取正文并列出差异，交维护者决定。修改 PR 正文会重新触发 CI，合并前须再次核对。
 
 创建后记录：
 
@@ -232,9 +224,10 @@ gh pr create --base master --head dev --title "<newVersion>" --body-file <tempBo
 
 合并前再次确认：
 
-- 用 `gh pr view <prNumber> --json baseRefOid,headRefOid` 记录发布 PR 的目标和源提交 SHA。用 `git diff <baseRefOid>...<headRefOid>` 审阅两个分支的共同祖先到源提交的文件差异。两端分别对应 `origin/master` 和已推送的 `dev`。合并前若任一 SHA 变化，重新审阅。
-- 用 `gh pr checks <prNumber> --required --json name,state,link` 查找 `Check code and build userscript`。检查尚未出现、排队或运行中时每 15 秒重查。只有状态为 `SUCCESS` 才继续；失败时从检查链接的 `/actions/runs/<runID>/` 取得 run ID，用 `gh run view <runID> --log-failed` 展示失败日志。修复后重新审阅并检查新提交。
-- 是否需要填写 issue 关闭语句
+- 用 `gh pr view <prNumber> --json baseRefOid,headRefOid,mergeStateStatus` 记录发布 PR 的目标和源提交 SHA。用 `git diff <baseRefOid>...<headRefOid>` 审阅两个分支的共同祖先到源提交的文件差异。若状态为 `BEHIND`，暂停并报告需要先将 `master` 的新提交同步到 `dev`。
+- 用 `gh pr checks <prNumber> --required --json name,state,link` 查找 `Check code and build userscript`。尚未出现、排队或运行中时每 15 秒重查，最多等待 15 分钟。超时报告检查状态和链接，若检查始终未出现，核对触发条件和分支保护配置。只有最新检查为 `SUCCESS` 才继续。
+- 检查失败时从链接的 `/actions/runs/<runID>/` 取得 run ID，用 `gh run view <runID> --log-failed` 展示失败日志，并按下方“异常处理”决定是否重试。
+- 合并前再次核对两个 SHA 和正文。任一 SHA 变化时重新审阅，正文或提交变化后重新等待 CI。
 
 关于 issue 关闭的处理规则：
 
@@ -270,60 +263,61 @@ gh pr merge <prNumber> --merge --match-head-commit <reviewedHeadSha> --body "clo
 
 ### 9. 等待 Release 工作流
 
-用 `gh pr view <prNumber> --json headRefOid,mergeCommit,mergedAt` 记录已合并 PR 的两个 SHA。每 15 秒执行一次下列查询，最多等待 5 分钟；确认事件、源 SHA 和合并时间与该 PR 一致。记录 run URL 后等待其结论。
+用 `gh pr view <prNumber> --json headRefOid,mergeCommit,mergedAt` 记录已合并 PR 的源提交、合并提交和合并时间。每 15 秒执行一次以下查询，最多等待 5 分钟。用源提交 SHA 查找对应的 run，确认创建时间与 PR 合并时间相符。
 
 ```bash
 gh run list --workflow build.yaml --event pull_request --commit <headSha> --json databaseId,url,headSha,createdAt,status,conclusion
-gh run watch <runID> --exit-status
 ```
 
-超时则报告 PR、源 SHA 和查询时间；下次从此处继续。失败时读取 `gh run view <runID> --log-failed`。发布任务在 merge commit 上用同一份提取正文、三个构建产物和远端 tag 检查发布状态：
+未找到时报告 PR、源 SHA 和查询时间，下次从此处继续。找到后记录 URL，执行 `gh run watch <runID> --exit-status` 等待结束。失败时读取 `gh run view <runID> --log-failed`，按下方“异常处理”决定是否重试。
 
-- tag 指向其他提交时展示期望和实际 SHA；正文、名称、附件大小或 SHA-256 不符时展示差异，交维护者决定。
-- 网络或上传中断后，使用 `gh run rerun <runID> --failed` 重跑原提交的任务并重新 watch。若已成功的发布随后缺少附件，重跑该 run。工作流会检查现有内容、只补缺少的文件，核验通过后完成发布。
-- 完整成功的 run 应包含 `Verify release tag, notes and assets` 步骤的成功记录。续跑时同时读取远端 tag（annotated tag 取 peeled SHA）、PR 和 Release 正文及附件。用原 run 构建结果核对附件（成功日志中的文件大小与 SHA-256）；缺项时按上条处理。已完成版本可直接进入回同步核对。
+发布任务检出合并提交，再次核对最新 PR 正文，检查远端 tag、Release 和三个构建产物。必须确认 `Verify release tag, notes and assets` 步骤成功，跳过的任务不算发布成功。续跑时还要核对远端 tag（附注标签取解引用后的 SHA）、PR 和 Release 正文，并用原 run 成功日志中的文件大小和 SHA-256 核对附件。核验通过后进入步骤 10。
 
 ### 10. 将 master 同步回 dev
 
-发布 PR 合并后，`master` 会比 `dev` 多一个合并提交；需要把它同步回 `dev`，避免 `dev` 落后。
+本次发布的合并提交以审阅过的 `dev` 源提交为父提交之一。若 `dev` 没有分叉，就可以快进到该合并提交，不额外产生反向合并提交。
 
-该合并 commit 的一个父提交正是 `dev` 当前的 HEAD，因此 `dev` 可以 **fast-forward** 到 `master`，不会产生反向 merge commit，保持 `dev` 历史线性。
+先执行 `git fetch origin`。若 `git merge-base --is-ancestor <mergeCommit> origin/dev` 成功，远端已包含本次发布，直接报告同步完成。否则检查 `git merge-base --is-ancestor origin/dev <mergeCommit>`。若已分叉，展示 `git log --left-right --oneline origin/dev...<mergeCommit>` 并暂停，不自行 rebase 或强推。
 
-```bash
-git fetch origin
-git status                         # 确认当前分支是 dev
-git pull --ff-only origin dev      # 确认本地 dev 与远端一致
-git merge --ff-only <mergeCommit>  # 仅 fast-forward，不允许产生新的 merge commit
-git push origin dev
-```
-
-如果 `git merge --ff-only` 失败（说明本地 `dev` 在 PR 合并期间有了额外的新提交，无法 fast-forward），先停下来告知用户，由用户决定如何处理，不要自行 rebase 或强制覆盖。
-
-若目标 merge commit 已在 origin/dev 中，直接报告回同步完成。分叉时用 `git log --left-right --oneline origin/dev...<mergeCommit>` 报告双方独有提交。同步完成后 fetch 并执行 `git merge-base --is-ancestor <mergeCommit> origin/dev`，退出码应为 0。确认：
-
-- `dev` 已包含 `master` 的发布合并提交
-- 本次发布 PR 的 merge commit 已实际进入 `dev`
-- 两个分支不存在意外分叉
-
-可选检查：
+确认当前分支是 `dev`、工作区干净。仅落后时执行 `git merge --ff-only origin/dev`。用 `git rev-list --left-right --count dev...origin/dev` 确认两侧均为 0。若本地已快进到本次合并提交但尚未推送，核对 SHA 后可直接进入推送步骤。发现其他本地独有提交时暂停。
 
 ```bash
-git fetch origin
-git log --oneline origin/dev..origin/master
-git log --oneline origin/master..origin/dev
+git merge --ff-only <mergeCommit>
+git rev-parse dev
 ```
+
+仅在快进成功且本地 `dev` 恰好指向本次合并提交时，推送该 SHA 并验证远端包含它。任何命令失败都应停止并报告原因。
+
+```bash
+git push origin <mergeCommit>:refs/heads/dev
+git fetch origin
+git merge-base --is-ancestor <mergeCommit> origin/dev
+```
+
+## 异常处理
+
+每个 run 最多自动重试一次。重跑前用 `gh run view <runID> --json attempt,createdAt` 确认仍为首次运行且距创建未满 30 天。只有下列两种情况允许自动重试，重跑后重新等待结果并核验。
+
+| 情况 | 操作 |
+| --- | --- |
+| CI 或 Release 因明确的临时网络错误、服务端 5xx 或上传中断失败 | 用 `gh run rerun <runID> --failed` 重跑失败任务 |
+| 已成功的 Release 后来仅缺少附件 | 用 `gh run rerun <runID>` 重跑整个工作流 |
+
+Release 的恢复步骤会补传缺失附件。对上传中断留下的同名占位附件，仅当按 ID 复查后名称不变、状态仍为 `starter`、大小为 0 且无摘要时才删除并补传。核验步骤只读，不删除或覆盖文件。重跑使用原提交，旧工作流不会自动获得后续修复。
+
+若 tag 指向错误、正文或名称不符、附件复查时发生变化或已上传附件的大小、SHA-256 不符，展示期望值与实际值并暂停。其他失败、超出重试范围或需要额外修改远端内容时，报告日志和可选修复方案，等维护者确认。
 
 ## 与用户确认的关键点
 
 执行过程中，以下情况需要先问用户：
 
 - 工作区存在无关改动
-- `Unreleased` 为空或内容不足以支撑一次发布
+- `Unreleased` 为空、仅有分类标题或存在需要补写的条目
 - changelog 与 commit 记录存在不确定映射
 - agent 检索到了可能相关的 issue 候选项，需要用户确认是否关闭
 - 用户希望从当前 open issues 中选择需要关闭的 issue
 - 合并 PR 时需要填写哪些 issue 关闭语句
-- 工作流失败后是否继续修复
+- 超出上述自动重试范围的工作流修复
 
 ## 输出要求
 
